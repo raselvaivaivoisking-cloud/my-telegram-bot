@@ -1,0 +1,836 @@
+import telebot
+from telebot import types
+import sqlite3
+import random
+import time
+from datetime import datetime, timedelta
+
+# 🔑 বটের সেটিংস ও টোকেন
+TOKEN = '8832674585:AAETx5hvOmesLORmtdPAtNq_r1l9lWbK7Eg'
+bot = telebot.TeleBot(TOKEN)
+
+# 📢 আপনার টেলিগ্রাম চ্যানেলের তথ্য
+CHANNEL_USERNAME = '@tasbot100'  
+CHANNEL_LINK = 'https://t.me/tasbot100'
+
+# 👑 আলাদা আলাদা অ্যাডমিন আইডি সেটিংস
+WITHDRAW_ADMIN = 7916255597  
+TASK_ADMIN = 7953282546      
+SUPER_ADMIN = 7916255597     
+
+# 🌍 বহুভাষিক ডিকশনারি
+LANG_DATA = {
+    'en': {'bal': '💰 Balance', 'tsk': '📋 Tasks', 'ads': '📺 Watch Ads', 'wd': '📤 Withdraw', 'prof': '👤 Profile', 'top': '🏆 Top', 'ref': '👥 My Referrals', 'lang': '🌍 Language', 'supp': '📞 Support', 'welcome': 'Welcome to the bot!', 'select_task': '👇 Please select a task to earn:', 'not_enough': '❌ Not enough balance.', 'wait_rev': '✅ Your report has been received! Please wait for Admin review.'},
+    'bn': {'bal': '💰 ব্যালেন্স', 'tsk': '📋 টাস্কসমূহ', 'ads': '📺 ভিডিও অ্যাডস', 'wd': '📤 উইথড্র', 'prof': '👤 প্রোফাইল', 'top': '🏆 টপ ইউজার', 'ref': '👥 রেফারেল', 'lang': '🌍 Language', 'supp': '📞 সাপোর্ট', 'welcome': 'বটে আপনাকে स्वागतম!', 'select_task': '👇 আয় করতে একটি টাস্ক সিলেক্ট করুন:', 'not_enough': '❌ পর্যাপ্ত ব্যালেন্স নাই।', 'wait_rev': '✅ আপনার রিপোর্ট জমা হয়েছে! অ্যাডমিন রিভিউর জন্য অপেক্ষা করুন।'},
+    'hi': {'bal': '💰 संतुलन', 'tsk': '📋 कार्य', 'ads': '📺 विज्ञापन देखें', 'wd': '📤 निकालना', 'prof': '👤 प्रोफ़ाइल', 'top': '🏆 शीर्ष उपयोगकर्ता', 'ref': '👥 मेरे रेफरल', 'lang': '🌍 भाषा', 'supp': '📞 सहायता', 'welcome': 'बॉट में स्वागत है!', 'select_task': '👇 कमाने के लिए कार्य चुनें:', 'not_enough': '❌ पर्याप्त राशि नहीं है।', 'wait_rev': '✅ आपकी रिपोर्ट प्राप्त हो गई है! कृपया समीक्षा की प्रतीक्षा करें।'},
+    'ar': {'bal': '💰 الرصيد', 'tsk': '📋 المهام', 'ads': '📺 مشاهدة الإعلانات', 'wd': '📤 سحب', 'prof': '👤 الحساب', 'top': '🏆 الأفضل', 'ref': '👥 الإحالات', 'lang': '🌍 اللغة', 'supp': '📞 الدعم', 'welcome': 'مرحباً بك في البوت!', 'select_task': '👇 يرجى اختيار مهمة للكسب:', 'not_enough': '❌ رصيد غير كافي.', 'wait_rev': '✅ تم استلام تقريرك! يرجى انتظار مراجعة المسؤول.'},
+    'es': {'bal': '💰 Balance', 'tsk': '📋 Tareas', 'ads': '📺 Ver Anuncios', 'wd': '📤 Retirar', 'prof': '👤 Perfil', 'top': '🏆 Top', 'ref': '👥 Mis Referidos', 'lang': '🌍 Idioma', 'supp': '📞 Soporte', 'welcome': '¡Bienvenido al bot!', 'select_task': '👇 Por favor seleccione una tarea:', 'not_enough': '❌ Saldo insuficiente.', 'wait_rev': '✅ ¡Su informe ha sido recibido! Por favor espere la revisión.'}
+}
+
+# 🗄️ ডাটাবেজ সেটআপ ও অটো কলাম ইন্টিগ্রেশন
+def init_db():
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users 
+                      (id INTEGER PRIMARY KEY, username TEXT, name TEXT, balance REAL, 
+                       completed_tasks INTEGER, pending_tasks INTEGER, referrer_id INTEGER, 
+                       ref_rewarded INTEGER DEFAULT 0, lang TEXT DEFAULT 'en', watched_ads INTEGER DEFAULT 0)''')
+    
+    columns = [('lang', "TEXT DEFAULT 'en'"), ('ref_rewarded', "INTEGER DEFAULT 0"), ('watched_ads', "INTEGER DEFAULT 0")]
+    for col_name, col_type in columns:
+        try:
+            cursor.execute(f"SELECT {col_name} FROM users LIMIT 1")
+        except sqlite3.OperationalError:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")
+            conn.commit()
+
+    cursor.execute('''CREATE TABLE IF NOT EXISTS withdraws 
+                      (w_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, method TEXT, address TEXT, amount REAL, status TEXT)''')
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS pending_submissions 
+                      (sub_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, task_idx INTEGER, 
+                       login_name TEXT, user_input TEXT, submit_time TEXT, status TEXT DEFAULT 'Pending')''')
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)''')
+    
+    defaults = [
+        ('task_password', 'EPAp1Wr7S0'), ('ref_reward', '0.0400'), ('min_withdraw', '0.0800'),       
+        ('support_status', '1'), 
+        
+        # 📞 নতুন আলাদা আলাদা সাপোর্ট সেটিংস এর ডিফল্ট ডাটা
+        ('supp_channel', 'https://t.me/tasbot100'),
+        ('supp_video', 'https://youtube.com'),
+        ('supp_link', 'https://t.me/tasbot100'),
+        ('supp_id', '@your_admin_id'),
+
+        ('ads_status', '1'), ('ads_reward', '0.0050'), ('ads_limit', '10'),
+
+        ('t1_name', '📱 Create Inst (2FA)'), ('t1_reward', '0.0200'), ('t1_limit', '100'), ('t1_2fa', '1'), ('t1_status', '1'), ('t1_btn', '📥 Submit 2FA Key'), ('t1_msg', '🔑 আপনার 2FA Key-টি দিন:'), ('t1_time', '10'), ('t1_reject_pct', '20'),
+        ('t2_name', '🌐 Website Account'),    ('t2_reward', '0.0150'), ('t2_limit', '50'),  ('t2_2fa', '0'), ('t2_status', '1'), ('t2_btn', '✅ Account Registered'), ('t2_msg', '✍️ আপনার ইউজারনেমটি দিন:'), ('t2_time', '15'), ('t2_reject_pct', '30'),
+        ('t3_name', '📢 Telegram Task'),       ('t3_reward', '0.0100'), ('t3_limit', '200'), ('t3_2fa', '0'), ('t3_status', '1'), ('t3_btn', '📥 Submit Username'), ('t3_msg', '📢 আপনার ইউজারনেমটি পাঠান:'), ('t3_time', '5'), ('t3_reject_pct', '10'),
+        ('t4_name', '🎥 YouTube Task'),        ('t4_reward', '0.0080'), ('t4_limit', '150'), ('t4_2fa', '0'), ('t4_status', '1'), ('t4_btn', '📥 Submit Screenshot'), ('t4_msg', '🎥 কাজের প্রমাণটি লিখে পাঠান:'), ('t4_time', '20'), ('t4_reject_pct', '40'),
+        ('t5_name', '🔗 Shortlink Task'),     ('t5_reward', '0.0120'), ('t5_limit', '80'),  ('t5_2fa', '0'), ('t5_status', '1'), ('t5_btn', '📥 Submit Code'), ('t5_msg', '🔗 প্রাপ্ত কোডটি লিখে পাঠান:'), ('t5_time', '8'), ('t5_reject_pct', '15')
+    ]
+    for key, val in defaults:
+        cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, val))
+        
+    conn.commit()
+    conn.close()
+
+init_db()
+
+def get_setting(key):
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM settings WHERE key=?", (key,))
+    res = cursor.fetchone()
+    conn.close()
+    return res[0] if res else ""
+
+def save_direct_setting(key, val):
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("UPDATE settings SET value=? WHERE key=?", (str(val), key))
+    conn.commit()
+    conn.close()
+
+def get_user_lang(user_id):
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT lang FROM users WHERE id=?", (user_id,))
+    res = cursor.fetchone()
+    conn.close()
+    return res[0] if res and res[0] else 'en'
+
+def check_and_auto_approve_tasks():
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT sub_id, user_id, task_idx, submit_time FROM pending_submissions WHERE status='Pending'")
+    pending_list = cursor.fetchall()
+    
+    now = datetime.now()
+    for sub_id, u_id, t_idx, s_time_str in pending_list:
+        try:
+            submit_time = datetime.strptime(s_time_str, "%Y-%m-%d %H:%M:%S")
+            allowed_minutes = int(get_setting(f't{t_idx}_time') or 10)
+            
+            if now >= submit_time + timedelta(minutes=allowed_minutes):
+                raw_pct = get_setting(f't{t_idx}_reject_pct') or "20"
+                reject_pct = int(raw_pct.replace('%', '').strip())
+                
+                luck = random.randint(1, 100)
+                if luck <= reject_pct: 
+                    cursor.execute("UPDATE pending_submissions SET status='Rejected' WHERE sub_id=?", (sub_id,))
+                    cursor.execute("UPDATE users SET pending_tasks = MAX(0, pending_tasks - 1) WHERE id=?", (u_id,))
+                    try: bot.send_message(u_id, f"❌ আপনার টাস্ক {t_idx} টি অটো-রিভিউ সিস্টেম দ্বারা রিজেক্ট করা হয়েছে।")
+                    except: pass
+                else: 
+                    reward = float(get_setting(f't{t_idx}_reward') or 0.0)
+                    cursor.execute("UPDATE pending_submissions SET status='Approved' WHERE sub_id=?", (sub_id,))
+                    cursor.execute("UPDATE users SET balance = balance + ?, completed_tasks = completed_tasks + 1, pending_tasks = MAX(0, pending_tasks - 1) WHERE id=?", (reward, u_id))
+                    
+                    cursor.execute("SELECT referrer_id, completed_tasks, ref_rewarded FROM users WHERE id=?", (u_id,))
+                    ref_data = cursor.fetchone()
+                    if ref_data and ref_data[0] and ref_data[1] >= 10 and ref_data[2] == 0:
+                        ref_bonus = float(get_setting('ref_reward') or 0.0)
+                        cursor.execute("UPDATE users SET balance = balance + ? WHERE id=?", (ref_bonus, ref_data[0]))
+                        cursor.execute("UPDATE users SET ref_rewarded = 1 WHERE id=?", (u_id,))
+                        try: bot.send_message(ref_data[0], f"🎉 আপনার রেফারকৃত ইউজার ১০টি টাস্ক করায় আপনি ${ref_bonus} বোনাস পেয়েছেন।")
+                        except: pass
+                        
+                    try: bot.send_message(u_id, f"✅ অভিনন্দন! {allowed_minutes} মিনিট পার হওয়ায় আপনার টাস্ক {t_idx} অটোমেটিক অ্যাপ্রুভ হয়েছে এবং ${reward} যোগ করা হয়েছে।")
+                    except: pass
+            conn.commit()
+        except Exception as e:
+            print(f"Error in auto approve: {e}")
+    conn.close()
+
+def check_join(user_id):
+    try:
+        member = bot.get_chat_member(CHANNEL_USERNAME, user_id)
+        return member.status in ['member', 'administrator', 'creator']
+    except:
+        return True
+
+def join_keyboard():
+    markup = types.InlineKeyboardMarkup()
+    markup.add(types.InlineKeyboardButton("📢 Join Channel", url=CHANNEL_LINK))
+    markup.add(types.InlineKeyboardButton("✅ Joined / Check", callback_data="check_subscription"))
+    return markup
+
+def main_menu(user_id):
+    lang = get_user_lang(user_id)
+    words = LANG_DATA.get(lang, LANG_DATA['en'])
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    
+    buttons = [
+        types.KeyboardButton(words['bal']), types.KeyboardButton(words['tsk'])
+    ]
+    if get_setting('ads_status') == '1':
+        buttons.append(types.KeyboardButton(words['ads']))
+        
+    buttons.extend([
+        types.KeyboardButton(words['wd']), types.KeyboardButton(words['prof']),
+        types.KeyboardButton(words['top']), types.KeyboardButton(words['ref']),
+        types.KeyboardButton(words['lang'])
+    ])
+    if get_setting('support_status') == '1':
+        buttons.append(types.KeyboardButton(words.get('supp', '📞 Support')))
+        
+    markup.add(*buttons)
+    return markup
+
+# 👑 সুপার এডমিন মেনু (নতুন ফিচার বাটনসহ)
+def admin_menu():
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton("🔍 কোন মেম্বারের ব্যালেন্স/তথ্য দেখুন", callback_data="adm_check_user_info"),
+        types.InlineKeyboardButton("💰 ইউজারের ব্যালেন্স পরিবর্তন/সেট করুন", callback_data="adm_edit_user_bal"),
+        types.InlineKeyboardButton("📢 অল মেম্বারকে মেসেজ পাঠান (Broadcast)", callback_data="adm_broadcast_msg"),
+        types.InlineKeyboardButton("🛠️ ৫টি টাস্কের আলাদা আলাদা কনফিগারেশন", callback_data="adm_all_tasks_panel"),
+        types.InlineKeyboardButton("📺 অটো ভিডিও অ্যাডস সেটিংস", callback_data="adm_ads_control_panel"),
+        types.InlineKeyboardButton("📞 সাপোর্ট বাটন লিঙ্ক/আইডি সেটিংস", callback_data="adm_support_panel"),
+        types.InlineKeyboardButton("👥 রেফার বোনাস পরিবর্তন", callback_data="adm_set_ref"),
+        types.InlineKeyboardButton("🔑 গ্লোবাল পাসওয়ার্ড পরিবর্তন", callback_data="adm_set_pass")
+    )
+    return markup
+
+@bot.message_handler(commands=['start'])
+def start_cmd(message):
+    user_id = message.chat.id
+    username = message.from_user.username or "নাই"
+    name = message.from_user.first_name
+    
+    check_and_auto_approve_tasks()
+    if not check_join(user_id):
+        bot.send_message(user_id, f"❌ বাটন ব্যবহার করতে চ্যানেলে জয়েন করুন।", reply_markup=join_keyboard())
+        return
+
+    text_args = message.text.split()
+    referrer = None
+    if len(text_args) > 1 and text_args[1].isdigit():
+        referrer = int(text_args[1])
+        if referrer == user_id: referrer = None
+
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users WHERE id=?", (user_id,))
+    if not cursor.fetchone():
+        cursor.execute("INSERT INTO users (id, username, name, balance, completed_tasks, pending_tasks, referrer_id, lang) VALUES (?, ?, ?, 0.00, 0, 0, ?, 'en')", (user_id, username, name, referrer))
+        conn.commit()
+    conn.close()
+    
+    lang = get_user_lang(user_id)
+    bot.send_message(user_id, LANG_DATA[lang]['welcome'], reply_markup=main_menu(user_id))
+
+@bot.message_handler(commands=['admin'])
+def admin_cmd(message):
+    if message.from_user.id != SUPER_ADMIN: return
+    check_and_auto_approve_tasks()
+    bot.send_message(message.chat.id, "⚙️ **স্বাগতম সুপার এডমিন প্যানেলে!**", reply_markup=admin_menu(), parse_mode="Markdown")
+
+@bot.message_handler(func=lambda message: True)
+def handle_buttons(message):
+    user_id = message.chat.id
+    text = message.text
+    lang = get_user_lang(user_id)
+    words = LANG_DATA.get(lang, LANG_DATA['en'])
+    
+    check_and_auto_approve_tasks()
+    if not check_join(user_id):
+        bot.send_message(user_id, f"❌ চ্যানেলে জয়েন থাকতে হবে।", reply_markup=join_keyboard())
+        return
+
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance, completed_tasks, pending_tasks, watched_ads FROM users WHERE id=?", (user_id,))
+    user_info = cursor.fetchone()
+    if not user_info: conn.close(); return
+    balance, completed, pending, watched_ads = user_info
+
+    if text == words['bal']:
+        bot.send_message(user_id, f"💰 Your balance: ${balance:.4f}")
+        
+    elif text == words['tsk']:
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        for i in range(1, 6):
+            if get_setting(f't{i}_status') == '1':
+                t_name = get_setting(f't{i}_name')
+                t_reward = get_setting(f't{i}_reward')
+                markup.add(types.InlineKeyboardButton(f"{t_name} — (${t_reward})", callback_data=f"user_task_{i}"))
+        bot.send_message(user_id, words['select_task'], reply_markup=markup)
+        
+    elif text == words.get('ads') and get_setting('ads_status') == '1':
+        max_ads = int(get_setting('ads_limit') or 10)
+        if watched_ads >= max_ads:
+            bot.send_message(user_id, f"❌ আপনার আজকের অ্যাডস দেখার লিমিট ({max_ads} টি) শেষ হয়ে গেছে!")
+            conn.close()
+            return
+            
+        ads_reward = float(get_setting('ads_reward') or 0.005)
+        load_msg = bot.send_message(user_id, "🎬 **Loading Video Ad... Please watch for 5 seconds.**", parse_mode="Markdown")
+        time.sleep(5)
+        
+        cursor.execute("UPDATE users SET balance = balance + ?, watched_ads = watched_ads + 1 WHERE id=?", (ads_reward, user_id))
+        conn.commit()
+        bot.edit_message_text(f"✅ **ভিডিও অ্যাড দেখা সম্পন্ন হয়েছে!** আপনি পেয়েছেন: **${ads_reward}**", user_id, load_msg.message_id, parse_mode="Markdown")
+        
+    elif text == words['wd']:
+        min_w = float(get_setting('min_withdraw'))
+        if balance < min_w:
+            bot.send_message(user_id, f"{words['not_enough']} Min: ${min_w}")
+            conn.close()
+            return
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.add(types.InlineKeyboardButton("বিকাশ", callback_data="w_bkash"), types.InlineKeyboardButton("USDT (BEP-20)", callback_data="w_usdt"))
+        bot.send_message(user_id, "📤 Withdraw করার মাধ্যম সিলেক্ট করুন:", reply_markup=markup)
+        
+    elif text == words['prof']:
+        profile_msg = f"👤 **PROFILE**\n\n📛 Name: `{message.from_user.first_name}`\n🆔 ID: `{user_id}`\n💰 Balance: {balance:.4f} USDT\n✅ Completed: {completed}\n⏳ Pending: {pending}\n📺 Watched Ads: {watched_ads}"
+        bot.send_message(user_id, profile_msg, parse_mode="Markdown")
+        
+    elif text == words['top']:
+        cursor.execute("SELECT name, balance FROM users ORDER BY balance DESC LIMIT 10")
+        top_msg = "🏆 **Top 10 Users:**\n\n"
+        for i, u in enumerate(cursor.fetchall(), 1): top_msg += f"{i}. {u[0]} - ${u[1]:.4f}\n"
+        bot.send_message(user_id, top_msg, parse_mode="Markdown")
+        
+    elif text == words['ref']:
+        cursor.execute("SELECT COUNT(id) FROM users WHERE referrer_id=?", (user_id,))
+        ref_count = cursor.fetchone()[0]
+        ref_link = f"https://t.me/{bot.get_me().username}?start={user_id}"
+        bot.send_message(user_id, f"👥 **Referral Link:** {ref_link}\n👥 Total Referrals: {ref_count}\n\n⚠️ রেফারকৃত ইউজার ১০টি টাস্ক সফলভাবে সম্পন্ন করলে বোনাস যোগ হবে।")
+        
+    elif text == words['lang']:
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.add(
+            types.InlineKeyboardButton("🇺🇸 English", callback_data="setlang_en"),
+            types.InlineKeyboardButton("🇧🇩 বাংলা", callback_data="setlang_bn"),
+            types.InlineKeyboardButton("🇮🇳 Hindi", callback_data="setlang_hi"),
+            types.InlineKeyboardButton("🇦🇪 Arabic", callback_data="setlang_ar"),
+            types.InlineKeyboardButton("🇪🇸 Spanish", callback_data="setlang_es")
+        )
+        bot.send_message(user_id, "🌍 Select Your Language / আপনার ভাষা নির্বাচন করুন:", reply_markup=markup)
+        
+    elif text == words.get('supp', '📞 Support') and get_setting('support_status') == '1':
+        # 📞 নতুন স্ট্রাকচারড কাস্টমাইজড সাপোর্ট মেসেজ ভিউ
+        ch_link = get_setting('supp_channel')
+        vid_link = get_setting('supp_video')
+        sup_link = get_setting('supp_link')
+        sup_id = get_setting('supp_id')
+        
+        supp_content = f"📞 **আমাদের অফিসিয়াল সাপোর্ট ও লিংকসমূহ:**\n\n" \
+                       f"📢 অফিসিয়াল চ্যানেল: {ch_link}\n" \
+                       f"🎥 কাজের ভিডিও লিংক: {vid_link}\n" \
+                       f"💬 সাপোর্ট গ্রুপ লিংক: {sup_link}\n" \
+                       f"👤 এডমিন আইডি: {sup_id}"
+        bot.send_message(user_id, supp_content, parse_mode="Markdown", disable_web_page_preview=True)
+        
+    conn.close()
+
+@bot.callback_query_handler(func=lambda call: True)
+def callback_inline(call):
+    user_id = call.message.chat.id
+    check_and_auto_approve_tasks()
+    
+    if call.data == "check_subscription":
+        if check_join(user_id):
+            bot.send_message(user_id, "মেনু ওপেন করা হয়েছে।", reply_markup=main_menu(user_id))
+            bot.delete_message(user_id, call.message.message_id)
+        else:
+            bot.answer_callback_query(call.id, "❌ জয়েন করেননি!", show_alert=True)
+        return
+
+    if call.data.startswith("setlang_"):
+        sel_lang = call.data.replace("setlang_", "")
+        conn = sqlite3.connect('bot_data.db')
+        cursor = conn.cursor()
+        cursor.execute("UPDATE users SET lang=? WHERE id=?", (sel_lang, user_id))
+        conn.commit()
+        conn.close()
+        bot.answer_callback_query(call.id, "Language updated successfully!", show_alert=False)
+        bot.send_message(user_id, LANG_DATA[sel_lang]['welcome'], reply_markup=main_menu(user_id))
+        return
+
+    # ❌ ক্যানসেল (Cancel) বাটন অ্যাকশন - সরাসরি এডমিন মেইন প্যানেল
+    if call.data == "back_to_adm_main":
+        if call.from_user.id == SUPER_ADMIN:
+            bot.edit_message_text("⚙️ **স্বাগতম সুপার এডমিন প্যানেলে!**", SUPER_ADMIN, call.message.message_id, reply_markup=admin_menu())
+        return
+
+    # 🔍 ইউজার ব্যালেন্স ও তথ্য চেক করার বাটন
+    if call.data == "adm_check_user_info" and call.from_user.id == SUPER_ADMIN:
+        msg = bot.send_message(SUPER_ADMIN, "✍️ তথ্য দেখতে ইউজারের Telegram ID দিন:")
+        bot.register_next_step_handler(msg, admin_process_check_user)
+        return
+
+    # 📢 অল মেম্বার ব্রডকাস্ট বাটন
+    if call.data == "adm_broadcast_msg" and call.from_user.id == SUPER_ADMIN:
+        msg = bot.send_message(SUPER_ADMIN, "✍️ বটের সকল মেম্বারকে যে মেসেজ পাঠাতে চান তা লিখুন:")
+        bot.register_next_step_handler(msg, admin_process_broadcast)
+        return
+
+    # 📞 সাপোর্ট ম্যানেজমেন্ট প্যানেল
+    if call.data == "adm_support_panel" and call.from_user.id == SUPER_ADMIN:
+        show_support_panel(call.message)
+        return
+        
+    if call.data == "tog_support_status" and call.from_user.id == SUPER_ADMIN:
+        new_val = '0' if get_setting('support_status') == '1' else '1'
+        save_direct_setting('support_status', new_val)
+        show_support_panel(call.message)
+        return
+
+    if call.data.startswith("edit_supp_") and call.from_user.id == SUPER_ADMIN:
+        field = call.data.replace("edit_supp_", "")
+        msg = bot.send_message(SUPER_ADMIN, f"✍️ নতুন `{field}` টি ইনপুট করুন:")
+        bot.register_next_step_handler(msg, save_support_field_data, field, call.message)
+        return
+
+    if call.data == "adm_edit_user_bal" and call.from_user.id == SUPER_ADMIN:
+        msg = bot.send_message(SUPER_ADMIN, "✍️ যে ইউজারের ব্যালেন্স পরিবর্তন করবেন তার Telegram ID দিন:")
+        bot.register_next_step_handler(msg, admin_get_balance_id)
+        return
+
+    if call.data.startswith("adm_set_") and call.from_user.id == SUPER_ADMIN:
+        setting_type = call.data.replace("adm_set_", "")
+        msg = bot.send_message(SUPER_ADMIN, f"✍️ নতুন ভ্যালু/ইনপুটটি লিখে পাঠান:")
+        bot.register_next_step_handler(msg, update_global_setting, setting_type)
+        return
+
+    if call.data == "adm_ads_control_panel" and call.from_user.id == SUPER_ADMIN:
+        show_ads_config_panel(call.message)
+        return
+
+    if call.data == "tog_ads_status" and call.from_user.id == SUPER_ADMIN:
+        new_val = '0' if get_setting('ads_status') == '1' else '1'
+        save_direct_setting('ads_status', new_val)
+        show_ads_config_panel(call.message)
+        return
+
+    if call.data.startswith("edit_ads_") and call.from_user.id == SUPER_ADMIN:
+        field = call.data.replace("edit_ads_", "")
+        msg = bot.send_message(SUPER_ADMIN, f"✍️ নতুন অ্যাডস `{field}` এর মান নির্ধারণ করুন:")
+        bot.register_next_step_handler(msg, save_ads_field_setting, field, call.message)
+        return
+
+    if call.data == "adm_all_tasks_panel" and call.from_user.id == SUPER_ADMIN:
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        for i in range(1, 6):
+            t_name = get_setting(f't{i}_name')
+            st = "🟢" if get_setting(f't{i}_status')=='1' else "🔴 Hided"
+            markup.add(types.InlineKeyboardButton(f"{st} {t_name}", callback_data=f"adm_manage_t_{i}"))
+        markup.add(types.InlineKeyboardButton("❌ Cancel (Main Menu)", callback_data="back_to_adm_main"))
+        bot.edit_message_text("⚙️ **কোন টাস্কটি কনফিগার করতে চান? সিলেক্ট করুন:**", SUPER_ADMIN, call.message.message_id, reply_markup=markup)
+        return
+
+    if call.data.startswith("adm_manage_t_") and call.from_user.id == SUPER_ADMIN:
+        t_idx = call.data.replace("adm_manage_t_", "")
+        show_task_config_panel(t_idx, call.message)
+        return
+
+    if call.data.startswith("tog_t_status_") and call.from_user.id == SUPER_ADMIN:
+        idx = call.data.replace("tog_t_status_", "")
+        new_val = '0' if get_setting(f't{idx}_status') == '1' else '1'
+        save_direct_setting(f't{idx}_status', new_val)
+        show_task_config_panel(idx, call.message)
+        return
+
+    if call.data.startswith("tog_t_2fa_") and call.from_user.id == SUPER_ADMIN:
+        idx = call.data.replace("tog_t_2fa_", "")
+        new_val = '0' if get_setting(f't{idx}_2fa') == '1' else '1'
+        save_direct_setting(f't{idx}_2fa', new_val)
+        show_task_config_panel(idx, call.message)
+        return
+
+    if call.data.startswith("edit_t_") and call.from_user.id == SUPER_ADMIN:
+        data_parts = call.data.split("_")
+        idx = data_parts[-1]
+        field = "_".join(data_parts[2:-1])
+        msg = bot.send_message(SUPER_ADMIN, f"✍️ নতুন ইনপুট বা তথ্যটি লিখে পাঠান:")
+        bot.register_next_step_handler(msg, save_task_field_setting, idx, field, call.message)
+        return
+
+    if call.data.startswith("tk_app_") and call.from_user.id == TASK_ADMIN:
+        sub_db_id = call.data.split("_")[-1]
+        process_manual_task_by_id(int(sub_db_id), "Approved", call.message)
+        return
+    elif call.data.startswith("tk_rej_") and call.from_user.id == TASK_ADMIN:
+        sub_db_id = call.data.split("_")[-1]
+        process_manual_task_by_id(int(sub_db_id), "Rejected", call.message)
+        return
+
+    if call.data.startswith("wd_app_") and call.from_user.id == WITHDRAW_ADMIN:
+        w_id = int(call.data.split("_")[-1])
+        process_admin_withdraw(w_id, "Approved", call.message)
+        return
+    elif call.data.startswith("wd_rej_") and call.from_user.id == WITHDRAW_ADMIN:
+        w_id = int(call.data.split("_")[-1])
+        process_admin_withdraw(w_id, "Rejected", call.message)
+        return
+
+    if call.data.startswith("user_task_"):
+        t_idx = call.data.replace("user_task_", "")
+        
+        conn = sqlite3.connect('bot_data.db')
+        cursor = conn.cursor()
+        cursor.execute("SELECT completed_tasks FROM users WHERE id=?", (user_id,))
+        comp = cursor.fetchone()[0]
+        conn.close()
+        
+        max_t = int(get_setting(f't{t_idx}_limit'))
+        if comp >= max_t:
+            bot.answer_callback_query(call.id, f"❌ এই টাস্কটির লিমিট শেষ!", show_alert=True)
+            return
+
+        t_name = get_setting(f't{t_idx}_name')
+        first_names = ["Palma", "Suraj", "John", "Monira", "Sumi", "Rohit"]
+        last_names = ["Ahmed", "Priti", "Das", "Khan", "Akter", "Hasan"]
+        
+        gen_firstname = f"{random.choice(first_names)} {random.choice(last_names)}"
+        login_name = f"{random.choice(first_names).lower()}{random.choice(last_names).lower()}{random.randint(1000,9999)}"
+        admin_pass = get_setting('task_password')
+        
+        task_info = f"📋 **নতুন টাস্ক ডাটা:** ({t_name})\n\n" \
+                    f"👤 First name: `{gen_firstname}`\n" \
+                    f"🔐 Login: `{login_name}`\n" \
+                    f"🔑 Password: `{admin_pass}`\n\n" \
+                    f"👉 ওপরের তথ্যগুলোর যেকোনো একটির ওপর ক্লিক করলেই সেটি কপি হয়ে যাবে।"
+        
+        custom_btn_text = get_setting(f't{t_idx}_btn')
+        markup = types.InlineKeyboardMarkup()
+        markup.add(types.InlineKeyboardButton(custom_btn_text, callback_data=f"sub_click_{t_idx}_{login_name}"))
+        bot.edit_message_text(chat_id=user_id, message_id=call.message.message_id, text=task_info, reply_markup=markup, parse_mode="Markdown")
+
+    elif call.data.startswith("sub_click_"):
+        _, _, t_idx, l_name = call.data.split("_", 3)
+        custom_msg_text = get_setting(f't{t_idx}_msg')
+        msg = bot.send_message(user_id, custom_msg_text)
+        bot.register_next_step_handler(msg, handle_task_submission, t_idx, l_name)
+
+    elif call.data == "w_bkash":
+        msg = bot.send_message(user_id, "📱 আপনার বিকাশ নম্বরটি দিন:")
+        bot.register_next_step_handler(msg, save_withdraw_request, "Bkash")
+    elif call.data == "w_usdt":
+        msg = bot.send_message(user_id, "🪙 আপনার USDT (BEP-20) অ্যাড্রেস দিন:")
+        bot.register_next_step_handler(msg, save_withdraw_request, "USDT")
+
+# 🔍 মেম্বার ডাটা ও ব্যালেন্স চেক লজিক
+def admin_process_check_user(message):
+    target_id = message.text.strip()
+    if not target_id.isdigit():
+        bot.send_message(SUPER_ADMIN, "❌ ভুল আইডি। শুধু নিউমেরিক সংখ্যা দিন।")
+        return
+    
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name, username, balance, completed_tasks, watched_ads FROM users WHERE id=?", (int(target_id),))
+    user_data = cursor.fetchone()
+    conn.close()
+    
+    if user_data:
+        info_text = f"👤 **ইউজার ডাটা রেজাল্ট:**\n\n" \
+                    f"🆔 Telegram ID: `{user_data[0]}`\n" \
+                    f"📛 নাম: {user_data[1]}\n" \
+                    f"👤 ইউজারনেম: @{user_data[2]}\n" \
+                    f"💰 বর্তমান ব্যালেন্স: ${user_data[3]:.4f}\n" \
+                    f"✅ টাস্ক কমপ্লিট: {user_data[4]} টি\n" \
+                    f"📺 ভিডিও অ্যাডস ওয়াচড: {user_data[5]} টি"
+    else:
+        info_text = "❌ এই আইডি দিয়ে বটে কোনো একাউন্ট রেজিস্টার্ড পাওয়া যায়নি।"
+        
+    markup = types.InlineKeyboardMarkup()
+    markup.add(types.InlineKeyboardButton("❌ Cancel (Main Menu)", callback_data="back_to_adm_main"))
+    bot.send_message(SUPER_ADMIN, info_text, reply_markup=markup, parse_mode="Markdown")
+
+# 📢 ব্রডকাস্ট অল মেম্বার লজিক
+def admin_process_broadcast(message):
+    broadcast_text = message.text
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users")
+    all_users = cursor.fetchall()
+    conn.close()
+    
+    success = 0
+    fail = 0
+    load_msg = bot.send_message(SUPER_ADMIN, f"📢 মেসেজ পাঠানো শুরু হচ্ছে... মোট ইউজার: {len(all_users)}")
+    
+    for user in all_users:
+        try:
+            bot.send_message(user[0], broadcast_text)
+            success += 1
+        except:
+            fail += 1
+            
+    bot.edit_message_text(f"✅ **ব্রডকাস্ট সম্পন্ন হয়েছে!**\n\n🟢 সফল প্রেরণ: {success}\n🔴 ব্লক/ব্যর্থ: {fail}", SUPER_ADMIN, load_msg.message_id)
+
+# 📞 সাপোর্ট প্যানেল ফাংশন
+def show_support_panel(org_msg):
+    status = "🟢 সচল (Visible)" if get_setting('support_status') == '1' else "🔴 বন্ধ (Hided)"
+    ch = get_setting('supp_channel')
+    vid = get_setting('supp_video')
+    link = get_setting('supp_link')
+    id_txt = get_setting('supp_id')
+    
+    text = f"📞 **সাপোর্ট সেটিংস কন্ট্রোল প্যানেল:**\n\n" \
+           f"💡 বাটন স্ট্যাটাস: **{status}**\n" \
+           f"📢 চ্যানেল লিংক: {ch}\n" \
+           f"🎥 ভিডিও লিংক: {vid}\n" \
+           f"💬 সাপোর্ট লিংক: {link}\n" \
+           f"👤 সাপোর্ট আইডি: {id_txt}"
+    
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("📢 চ্যানেল লিংক এডিট", callback_data="edit_supp_channel"),
+        types.InlineKeyboardButton("🎥 ভিডিও লিংক এডিট", callback_data="edit_supp_video")
+    )
+    markup.add(
+        types.InlineKeyboardButton("💬 সাপোর্ট লিংক এডিট", callback_data="edit_supp_link"),
+        types.InlineKeyboardButton("👤 সাপোর্ট আইডি এডিট", callback_data="edit_supp_id")
+    )
+    markup.add(types.InlineKeyboardButton("👁️ বাটন অন / হাইড করুন", callback_data="tog_support_status"))
+    markup.add(types.InlineKeyboardButton("❌ Cancel (Main Menu)", callback_data="back_to_adm_main"))
+    bot.edit_message_text(text, SUPER_ADMIN, org_msg.message_id, reply_markup=markup, parse_mode="Markdown", disable_web_page_preview=True)
+
+def save_support_field_data(message, field, org_msg):
+    save_direct_setting(f'supp_{field}', message.text.strip())
+    bot.send_message(SUPER_ADMIN, f"✅ সফলভাবে `{field}` ডাটা আপডেট হয়েছে!")
+    show_support_panel(org_msg)
+
+def admin_get_balance_id(message):
+    target_id = message.text
+    if not target_id.isdigit():
+        bot.send_message(SUPER_ADMIN, "❌ ভুল আইডি। শুধু সংখ্যা দিন।")
+        return
+    msg = bot.send_message(SUPER_ADMIN, f"✍️ ইউজার `{target_id}` এর নতুন ব্যালেন্স কত সেট করতে চান লিখুন (যেমন 5.50):", parse_mode="Markdown")
+    bot.register_next_step_handler(msg, admin_save_user_balance, int(target_id))
+
+def admin_save_user_balance(message, target_id):
+    try: new_bal = float(message.text)
+    except: bot.send_message(SUPER_ADMIN, "❌ ভুল ইনপুট।"); return
+    
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users WHERE id=?", (target_id,))
+    if cursor.fetchone():
+        cursor.execute("UPDATE users SET balance=? WHERE id=?", (new_bal, target_id))
+        conn.commit()
+        bot.send_message(SUPER_ADMIN, f"✅ সফলভাবে ইউজার `{target_id}` এর ব্যালেন্স ${new_bal} সেট করা হয়েছে।", parse_mode="Markdown")
+        try: bot.send_message(target_id, f"💰 অ্যাডমিন আপনার মূল ব্যালেন্স আপডেট করে ${new_bal} করে দিয়েছেন।")
+        except: pass
+    else:
+        bot.send_message(SUPER_ADMIN, "❌ এই আইডির কোনো ইউজার পাওয়া যায়নি!")
+    conn.close()
+
+# 📺 ভিডিও অ্যাডস প্যানেল (🔙 ব্যাক এবং ❌ ক্যানসেল বাটনসহ)
+def show_ads_config_panel(org_msg):
+    ads_status = "🟢 ON (Visible)" if get_setting('ads_status') == '1' else "🔴 OFF (Hided)"
+    ads_reward = get_setting('ads_reward') or "0.0050"
+    ads_limit = get_setting('ads_limit') or "10"
+    
+    panel_text = f"📺 **Video Ads Control Panel**\n\n" \
+                 f"💡 অ্যাডস স্ট্যাটাস: {ads_status}\n" \
+                 f"💵 প্রতি অ্যাডস রিওয়ার্ড: ${ads_reward}\n" \
+                 f"📊 দৈনিক দেখার লিমিট: {ads_limit} টি"
+                 
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton("👁️ অ্যাডস বাটন অন/অফ করুন", callback_data="tog_ads_status"),
+        types.InlineKeyboardButton("💵 অ্যাডস রিওয়ার্ড পরিবর্তন", callback_data="edit_ads_reward"),
+        types.InlineKeyboardButton("📊 দৈনিক লিমিট পরিবর্তন", callback_data="edit_ads_limit"),
+        types.InlineKeyboardButton("❌ Cancel (Main Menu)", callback_data="back_to_adm_main")
+    )
+    bot.edit_message_text(panel_text, SUPER_ADMIN, org_msg.message_id, reply_markup=markup)
+
+def save_ads_field_setting(message, field, org_msg):
+    val = message.text.strip()
+    save_direct_setting(f'ads_{field}', val)
+    bot.send_message(SUPER_ADMIN, f"✅ সফলভাবে Ads `{field}` আপডেট হয়েছে!")
+    show_ads_config_panel(org_msg)
+
+# ⚙️ ৫টি টাস্ক প্যানেল (🔙 ব্যাক এবং ❌ ক্যানসেল বাটনসহ)
+def show_task_config_panel(t_idx, org_msg):
+    t_name = get_setting(f't{t_idx}_name')
+    t_reward = get_setting(f't{t_idx}_reward')
+    t_limit = get_setting(f't{t_idx}_limit')
+    t_btn = get_setting(f't{t_idx}_btn')
+    t_msg = get_setting(f't{t_idx}_msg')
+    t_time = get_setting(f't{t_idx}_time') or "10"
+    t_pct = get_setting(f't{t_idx}_reject_pct') or "20"
+    st_icon = "🟢 visible (On)" if get_setting(f't{t_idx}_status')=='1' else "🔴 Hided (Off)"
+    fa_icon = "🔑 Required: Yes" if get_setting(f't{t_idx}_2fa')=='1' else "❌ Required: No"
+    
+    panel_text = f"⚙️ **টাস্ক {t_idx} সেটিংস প্যানেল:**\n\n" \
+                 f"📌 নাম: {t_name}\n" \
+                 f"💵 রিওয়ার্ড: ${t_reward}\n" \
+                 f"📊 লিমিট: {t_limit} টি\n" \
+                 f"⏱️ অটো-অ্যাপ্রুভ টাইম: {t_time} মিনিট\n" \
+                 f"📉 অটো-রিজেক্ট হার: {t_pct}%\n" \
+                 f"💡 স্ট্যাটাস: {st_icon}\n" \
+                 f"🔒 2FA অপশন: {fa_icon}\n" \
+                 f"🔘 বাটনের লেখা: {t_btn}\n" \
+                 f"💬 মেসেজের লেখা: {t_msg}"
+    
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("📝 নাম পরিবর্তন", callback_data=f"edit_t_name_{t_idx}"),
+        types.InlineKeyboardButton("💵 রিওয়ার্ড পরিবর্তন", callback_data=f"edit_t_reward_{t_idx}"),
+        types.InlineKeyboardButton("📊 লিমিট পরিবর্তন", callback_data=f"edit_t_limit_{t_idx}")
+    )
+    markup.add(
+        types.InlineKeyboardButton("⏱️ টাইম সেট (মিনিট)", callback_data=f"edit_t_time_{t_idx}"),
+        types.InlineKeyboardButton("📉 রিজেক্ট % সেট", callback_data=f"edit_t_reject_pct_{t_idx}")
+    )
+    markup.add(
+        types.InlineKeyboardButton("🔘 বাটন টেক্সট এডিট", callback_data=f"edit_t_btn_{t_idx}"),
+        types.InlineKeyboardButton("💬 মেসেজ টেক্সট এডিট", callback_data=f"edit_t_msg_{t_idx}")
+    )
+    markup.add(
+        types.InlineKeyboardButton("👁️ অন/হাইড করুন", callback_data=f"tog_t_status_{t_idx}"),
+        types.InlineKeyboardButton("🔑 2FA অন/অফ", callback_data=f"tog_t_2fa_{t_idx}")
+    )
+    # 🔙 ব্যাক বাটন (১ ধাপ পেছনে নিয়ে যাবে) এবং ❌ ক্যানসেল বাটন (মেইন মেনু)
+    markup.add(
+        types.InlineKeyboardButton("🔙 Back (টাস্ক লিস্ট)", callback_data="adm_all_tasks_panel"),
+        types.InlineKeyboardButton("❌ Cancel (Main Menu)", callback_data="back_to_adm_main")
+    )
+    
+    bot.edit_message_text(panel_text, SUPER_ADMIN, org_msg.message_id, reply_markup=markup, parse_mode="Markdown")
+
+def save_task_field_setting(message, idx, field, org_msg):
+    val = message.text.strip()
+    save_direct_setting(f't{idx}_{field}', val)
+    bot.send_message(SUPER_ADMIN, f"✅ টাস্ক {idx} এর `{field}` সফলভাবে আপডেট হয়েছে!")
+    show_task_config_panel(idx, org_msg)
+
+def update_global_setting(message, setting_type):
+    val = message.text.strip()
+    db_keys = {'pass': 'task_password', 'ref': 'ref_reward'}
+    db_key = db_keys.get(setting_type)
+    if db_key: save_direct_setting(db_key, val)
+    bot.send_message(SUPER_ADMIN, f"✅ গ্লোবাল সেটিংস আপডেট সফল!")
+
+def handle_task_submission(message, t_idx, login_name):
+    user_id = message.chat.id
+    user_input = message.text or "No Input Provided"
+    username = message.from_user.username or "নাই"
+    first_name = message.from_user.first_name
+    t_name = get_setting(f't{t_idx}_name')
+    
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("INSERT INTO pending_submissions (user_id, task_idx, login_name, user_input, submit_time) VALUES (?, ?, ?, ?, ?)", 
+                   (user_id, int(t_idx), login_name, user_input, now_str))
+    sub_db_id = cursor.lastrowid
+    cursor.execute("UPDATE users SET pending_tasks = pending_tasks + 1 WHERE id=?", (user_id,))
+    conn.commit()
+    conn.close()
+    
+    bot.send_message(user_id, "✅ Your report has been received! Please wait for Admin review or Auto-Approval.")
+    
+    markup = types.InlineKeyboardMarkup()
+    markup.add(
+        types.InlineKeyboardButton("Approve ✅", callback_data=f"tk_app_{sub_db_id}"),
+        types.InlineKeyboardButton("Reject ❌", callback_data=f"tk_rej_{sub_db_id}")
+    )
+    
+    admin_msg = f"📥 **নতুন টাস্ক সাবমিশন এসেছে!**\n\n" \
+                f"👤 ইউজার: `{first_name}` (@{username})\n" \
+                f"🆔 আইডি: `{user_id}`\n" \
+                f"📋 টাস্ক টাইপ: {t_name} (Task {t_idx})\n" \
+                f"🔐 Login: `{login_name}`\n" \
+                f"🔑 Submitted Data: `{user_input}`"
+    try: bot.send_message(TASK_ADMIN, admin_msg, reply_markup=markup, parse_mode="Markdown")
+    except: pass
+
+def process_manual_task_by_id(sub_db_id, action, org_msg):
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id, task_idx, status FROM pending_submissions WHERE sub_id=?", (sub_db_id,))
+    row = cursor.fetchone()
+    
+    if not row or row[2] != 'Pending':
+        bot.edit_message_text(f"{org_msg.text}\n\n⚠️ এই টাস্কটি অলরেডি প্রসেসড হয়ে গেছে!", TASK_ADMIN, org_msg.message_id)
+        conn.close()
+        return
+        
+    t_uid, t_idx, _ = row
+    
+    if action == "Approved":
+        reward = float(get_setting(f't{t_idx}_reward'))
+        cursor.execute("UPDATE pending_submissions SET status='Approved' WHERE sub_id=?", (sub_db_id,))
+        cursor.execute("UPDATE users SET balance = balance + ?, completed_tasks = completed_tasks + 1, pending_tasks = MAX(0, pending_tasks - 1) WHERE id=?", (reward, t_uid))
+        conn.commit()
+        bot.send_message(t_uid, f"✅ আপনার সাবমিট করা টাস্কটি এডমিন ম্যানুয়ালি অ্যাপ্রুভ করেছেন! ${reward} যোগ করা হয়েছে।")
+        bot.edit_message_text(f"{org_msg.text}\n\n🟢 STATUS: MANUALLY APPROVED BY ADMIN", TASK_ADMIN, org_msg.message_id)
+    else:
+        cursor.execute("UPDATE pending_submissions SET status='Rejected' WHERE sub_id=?", (sub_db_id,))
+        cursor.execute("UPDATE users SET pending_tasks = MAX(0, pending_tasks - 1) WHERE id=?", (t_uid,))
+        conn.commit()
+        bot.send_message(t_uid, "❌ আপনার সাবমিট করা টাস্কটি এডমিন রিজেক্ট করেছেন।")
+        bot.edit_message_text(f"{org_msg.text}\n\n🔴 STATUS: MANUALLY REJECTED BY ADMIN", TASK_ADMIN, org_msg.message_id)
+        
+    conn.close()
+
+def save_withdraw_request(message, method):
+    user_id = message.chat.id
+    address = message.text
+    msg = bot.send_message(user_id, "কত ডলার উইডরো করতে চান? (যেমন: 0.20)")
+    bot.register_next_step_handler(msg, finish_withdraw_request, method, address)
+
+def finish_withdraw_request(message, method, address):
+    user_id = message.chat.id
+    try: amount = float(message.text)
+    except: bot.send_message(user_id, "ভুল ইনপুট।"); return
+        
+    min_w = float(get_setting('min_withdraw'))
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT balance FROM users WHERE id=?", (user_id,))
+    balance = cursor.fetchone()[0]
+    
+    if amount < min_w or amount > balance:
+        bot.send_message(user_id, f"❌ ভুল পরিমাণ। মিনিমাম উইথড্র ${min_w}।")
+        conn.close()
+        return
+        
+    cursor.execute("INSERT INTO withdraws (user_id, method, address, amount, status) VALUES (?, ?, ?, ?, 'Pending')", (user_id, method, address, amount))
+    w_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    
+    bot.send_message(user_id, "⏳ আপনার উইথড্র রিকোয়েস্টটি পেন্ডিং রয়েছে। এডমিন ভেরিফাই করে পে করবেন।")
+    
+    markup = types.InlineKeyboardMarkup()
+    markup.add(
+        types.InlineKeyboardButton("Approve ✅", callback_data=f"wd_app_{w_id}"),
+        types.InlineKeyboardButton("Reject ❌", callback_data=f"wd_rej_{w_id}")
+    )
+    try: bot.send_message(WITHDRAW_ADMIN, f"💰 **নতুন উইথড্র রিকোয়েস্ট!**\n\nমেথড: {method}\nঠিকানা: `{address}`\nপরিমাণ: ${amount}", reply_markup=markup, parse_mode="Markdown")
+    except: pass
+
+def process_admin_withdraw(w_id, action, org_msg):
+    conn = sqlite3.connect('bot_data.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id, amount, status FROM withdraws WHERE w_id=?", (w_id,))
+    req = cursor.fetchone()
+    if not req or req[2] != 'Pending': conn.close(); return
+    user_id, amount, _ = req
+    
+    if action == "Approved":
+        cursor.execute("UPDATE users SET balance = balance - ? WHERE id=?", (amount, user_id))
+        cursor.execute("UPDATE withdraws SET status='Approved' WHERE w_id=?", (w_id,))
+        conn.commit()
+        bot.send_message(user_id, f"✅ এডমিন আপনার ${amount} উইথড্র রিকোয়েস্টটি অ্যাপ্রুভ ও পে করেছেন!")
+        bot.edit_message_text(f"{org_msg.text}\n\n🟢 STATUS: APPROVED BY WITHDRAW ADMIN", WITHDRAW_ADMIN, org_msg.message_id)
+    else:
+        cursor.execute("UPDATE withdraws SET status='Rejected' WHERE w_id=?", (w_id,))
+        conn.commit()
+        bot.send_message(user_id, f"❌ আপনার ${amount} উইথড্র রিকোয়েস্টটি রিজেক্ট করা হয়েছে।")
+        bot.edit_message_text(f"{org_msg.text}\n\n🔴 STATUS: REJECTED BY WITHDRAW ADMIN", WITHDRAW_ADMIN, org_msg.message_id)
+    conn.close()
+
+bot.infinity_polling()
